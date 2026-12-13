@@ -5,7 +5,9 @@ import torch.nn as nn
 from torchvision import models, transforms
 from PIL import Image
 from pathlib import Path
+import os
 
+# Настройки страницы
 st.set_page_config(
     page_title="Детектор ИИ-фото",
     page_icon="🔍",
@@ -52,15 +54,20 @@ h1, h2, h3, p, label {
 </style>
 """, unsafe_allow_html=True)
 
+
 # Заголовок
 st.markdown(
     '<div class="main-title">🔍 Детектор ИИ-фото</div>',
     unsafe_allow_html=True
 )
+
 st.markdown(
-    '<div class="subtitle">Проверь, похоже ли изображение на созданное искусственным интеллектом</div>',
+    '<div class="subtitle">'
+    'Проверь, похоже ли изображение на созданное искусственным интеллектом'
+    '</div>',
     unsafe_allow_html=True
 )
+
 
 # Подготовка изображения
 transform = transforms.Compose([
@@ -72,22 +79,52 @@ transform = transforms.Compose([
     )
 ])
 
+
 # Загрузка модели
 @st.cache_resource
 def load_model():
+    import gdown
+
+    model_path = Path(__file__).parent / "ai_detector.pth"
+    file_id = "12sl0qrMQAorpDFLwi97IphF4Ab_q3gZp"
+
+    # Скачиваем модель, если её ещё нет
+    if not model_path.exists():
+        url = f"https://drive.google.com/uc?id={file_id}"
+
+        downloaded = gdown.download(
+            url,
+            str(model_path),
+            quiet=False
+        )
+
+        if not downloaded or not model_path.exists():
+            raise RuntimeError(
+                "Не удалось скачать модель с Google Drive."
+            )
+
+    # Проверяем размер файла
+    if model_path.stat().st_size < 1000:
+        raise RuntimeError(
+            "Файл модели скачан некорректно."
+        )
+
+    # Создаём архитектуру ResNet18
     model = models.resnet18(weights=None)
     model.fc = nn.Linear(model.fc.in_features, 2)
 
-    weights_path = Path(__file__).parent / "ai_detector.pth"
+    # Загружаем обученные веса
     state = torch.load(
-        weights_path,
+        model_path,
         map_location="cpu",
         weights_only=True
     )
 
     model.load_state_dict(state)
     model.eval()
+
     return model
+
 
 # Загрузка фотографии
 st.markdown("### 📸 Загрузите фотографию")
@@ -97,27 +134,40 @@ uploaded_file = st.file_uploader(
     type=["jpg", "jpeg", "png", "webp"]
 )
 
+
 if uploaded_file is not None:
-    image = Image.open(uploaded_file).convert("RGB")
 
-    st.image(
-        image,
-        caption="Загруженное изображение",
-        use_container_width=True
-    )
+    try:
+        image = Image.open(uploaded_file).convert("RGB")
 
-    if st.button("🔍 Проверить изображение", use_container_width=True):
-        try:
-            model = load_model()
-            image_tensor = transform(image).unsqueeze(0)
+        st.image(
+            image,
+            caption="Загруженное изображение",
+            use_container_width=True
+        )
 
-            with torch.inference_mode():
-                outputs = model(image_tensor)
-                probabilities = torch.softmax(outputs, dim=1)[0]
+        if st.button(
+            "🔍 Проверить изображение",
+            use_container_width=True
+        ):
 
-            fake_percent = probabilities[0].item() * 100
-            real_percent = probabilities[1].item() * 100
+            with st.spinner("Анализируем изображение..."):
 
+                model = load_model()
+
+                image_tensor = transform(image).unsqueeze(0)
+
+                with torch.inference_mode():
+                    outputs = model(image_tensor)
+                    probabilities = torch.softmax(
+                        outputs,
+                        dim=1
+                    )[0]
+
+                fake_percent = probabilities[0].item() * 100
+                real_percent = probabilities[1].item() * 100
+
+            # Определяем результат
             if fake_percent > real_percent:
                 result = "🤖 Похоже на изображение ИИ"
                 score = fake_percent
@@ -125,6 +175,7 @@ if uploaded_file is not None:
                 result = "📷 Похоже на настоящее фото"
                 score = real_percent
 
+            # Показываем результат
             st.markdown(
                 f'<div class="result-card">'
                 f'<h2>{result}</h2>'
@@ -134,28 +185,40 @@ if uploaded_file is not None:
                 unsafe_allow_html=True
             )
 
+            # Показываем оценки
             st.markdown("### 📊 Результаты анализа")
+
+            st.write(
+                f"🤖 Оценка ИИ: **{fake_percent:.1f}%**"
+            )
             st.progress(fake_percent / 100)
-            st.write(f"🤖 Оценка ИИ: **{fake_percent:.1f}%**")
 
+            st.write(
+                f"📷 Оценка настоящего фото: **{real_percent:.1f}%**"
+            )
             st.progress(real_percent / 100)
-            st.write(f"📷 Оценка настоящего фото: **{real_percent:.1f}%**")
 
-        except FileNotFoundError:
-            st.error("Не найден файл ai_detector.pth. Проверьте, что он лежит рядом с app.py.")
-        except Exception as error:
-            st.error(f"Не удалось обработать изображение: {error}")
+    except Exception as error:
+        st.error(
+            f"Не удалось обработать изображение: {error}"
+        )
 
+
+# Информация о проекте
 st.divider()
 
 st.markdown("""
 <div class="note">
-<strong>ℹ️ Важно:</strong> Это учебный проект. Нейросеть обучена на наборе CIFAKE.
-Проценты показывают оценку модели, а не гарантированную вероятность подлинности.
-На фотографиях, отличающихся от обучающих данных, точность может быть ниже.
+<strong>ℹ️ Важно:</strong> Это учебный проект. Нейросеть обучена
+на наборе CIFAKE. Проценты показывают оценку модели,
+а не гарантированную вероятность подлинности.
+На фотографиях, отличающихся от обучающих данных,
+точность может быть ниже.
 </div>
 """, unsafe_allow_html=True)
 
+
+# Подпись внизу
 st.markdown(
     "<p style='text-align:center; color:#9daacb !important;'>"
     "Школьный проект · Детектор ИИ-фото"
